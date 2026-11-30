@@ -1730,7 +1730,7 @@ let D = null, timerId = null;
 // 판정 보류(58~59화): 5장 ‘같이 묻기’ 조각을 연 뒤부터 시간 초과한 표본은 보류 고리로 남는다.
 // 다음 낮의 표본에 먼저 들어가고, 또 고르지 않고 시간을 보내면 재관찰로 센다. 스크린에 셋째 칸은 띄우지 않는다(59화)
 const holdOk = () => S.nodes.ask != null || (S.lore.ask || []).length > 0;
-const HOLD_INTRO = '<b>판정 보류</b> — 시간을 다 보낸 표본은 오답이 아니라 판정 보류로 남는다. 다음 낮에 그 표본이 다시 나오고, 이번에도 고르지 않고 시간을 보내면 재관찰로 센다. 재관찰한 보류 고리는 그날 밤 끊기려는 줄 하나를 한 번 붙잡는다. 답을 고르거나 다시 보지 않으면 보류는 풀리고, 한 번에 셋까지만 붙잡아 둘 수 있다.';
+const HOLD_INTRO = '<b>판정 보류</b> — 시간이 다 된 표본은 오답이 아니라 판정 보류의 고리로 남는다. 다음 낮에 그 표본이 다시 나오고, 이번에도 고르지 않고 시간을 보내면 재관찰로 센다. 재관찰한 보류 고리는 그날 밤 끊기려는 줄 하나를 한 번 붙잡는다. 답을 고르면 보류가 끝나고 다시 보지 않은 보류는 풀리며, 한 번에 셋까지만 붙잡아 둘 수 있다.';
 function startDay(tutorial) {
   if (tutorial !== true && holdOk() && !S.toolSeen.hold) {
     S.toolSeen.hold = true; save();
@@ -2213,7 +2213,7 @@ function endNight() {
   modal(`<h2>새벽</h2><div class="sub">${result}${N.fixUsed && kept ? '<br>붙잡은 밤이었다. 안정화율은 오르지 않았다.' : ''}</div>
     <div class="stat"><span>쫓아낸 해체자</span><b>${N.kills}</b></div>
     <div class="stat"><span>끊긴 줄</span><b style="color:var(--red)">${lostNames}</b></div>
-    ${N.holdStops ? `<div class="stat"><span>보류 고리가 붙잡은 줄</span><b>${N.holdStops}</b></div>` : ''}
+    ${N.holdStops ? `<div class="stat"><span>보류 고리가 붙잡은 횟수</span><b>${N.holdStops}</b></div>` : ''}
     <div class="stat"><span>마루의 매듭 보너스</span><b>실타래 +${morning}</b></div>
     ${gift ? `<div class="stat"><span>나무 수확</span><b>+${gift}</b></div>` : ''}
     ${handStat()}
