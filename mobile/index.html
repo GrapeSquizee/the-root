@@ -1093,6 +1093,7 @@ const BAL = {
   yarnCost: 8,       // 노란 실 한 줄의 실타래
   yarnRedSlow: .7,   // 붉은 줄이 걸린 줄에서는 노란 실이 덜 듣는다(붉은 줄이 당긴다)
   redBait: 3,        // 붉은 줄이 걸린 줄을 끊으면 해체자가 그만큼 더 오래 몰린다
+  holdMax: 3,        // 한 번에 붙잡아 둘 수 있는 판정 보류(넘으면 가장 오래된 것이 풀린다. 58화 TOO MANY)
   sfxMaster: .9,     // 효과음 전체 음량(압축기 앞)
   ambWind: .016,     // 정착지 바람
   ambBreeze: .008,   // 고정을 푼 볕마을의 아주 약한 바람
@@ -1112,7 +1113,7 @@ const BAL = {
 const SAVE_KEY = 'theroot_mobile_v1';
 const fresh = () => ({ ieum: 0, stab: 0.003, day: 0, nodes: {}, lore: {}, red: {}, idle: 1, slow: 0, hpBonus: 0,
   lastCollect: Date.now(), streak: 0, lastDay: '', best: 0, ch: 0, unlocked: 0, done: {}, fixed: false, fixedAt: 0,
-  hand: 0, stiff: 0, toolSeen: {}, loop: 1, ended: false });  // hand: 서린의 손 굳기(0~100), stiff: 손이 굳어 쉬는 남은 밤
+  hand: 0, stiff: 0, toolSeen: {}, loop: 1, ended: false, hold: {} });  // hand: 서린의 손 굳기(0~100), stiff: 손이 굳어 쉬는 남은 밤
 let S = fresh();
 function load() { try { const raw = localStorage.getItem(SAVE_KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {} }
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
@@ -1335,6 +1336,8 @@ const SFX = (() => {
     bigOk: (combo) => { const f = comboFreq(Math.max(0, combo - 1)); [1, 1.25, 1.5].forEach((m, i) => tone(f * m, .22, 'triangle', .14, null, i * .06)); },
     bad: () => { tone(240, .28, 'square', .16, 120); hiss(.18, 900, 1.2, .32); },
     blur: () => hiss(.4, 500, .6, .18),
+    reobs: () => { hiss(.3, 500, .6, .12); tone(392, .3, 'sine', .07, null, .1); },  // 재관찰: 번진 소리 뒤에 낮은 음 하나
+    holdStop: () => { tone(294, .3, 'sine', .14); hiss(.15, 1200, .8, .2); },  // 보류 고리가 줄을 붙잡을 때
     lock: () => { tone(523, .12, 'sine', .14); tone(784, .18, 'sine', .1, null, .07); },
     tick: () => tone(1200, .03, 'square', .07),
     page: () => hiss(.06, 3200, 2, .12),
@@ -1724,20 +1727,30 @@ $('streakBtn').onclick = () => modal(`<h2>마루의 매듭</h2><div class="sub">
 // ───────────────────────── 낮: 분류 ─────────────────────────
 const DAY_CARDS = 8;
 let D = null, timerId = null;
+// 판정 보류(58~59화): 5장 ‘같이 묻기’ 조각을 연 뒤부터 시간 초과한 표본은 보류 고리로 남는다.
+// 다음 낮의 표본에 먼저 들어가고, 또 고르지 않고 시간을 보내면 재관찰로 센다. 스크린에 셋째 칸은 띄우지 않는다(59화)
+const holdOk = () => S.nodes.ask != null || (S.lore.ask || []).length > 0;
+const HOLD_INTRO = '<b>판정 보류</b> — 시간을 다 보낸 표본은 오답이 아니라 판정 보류로 남는다. 다음 낮에 그 표본이 다시 나오고, 이번에도 고르지 않고 시간을 보내면 재관찰로 센다. 재관찰한 보류 고리는 그날 밤 끊기려는 줄 하나를 한 번 붙잡는다. 답을 고르거나 다시 보지 않으면 보류는 풀리고, 한 번에 셋까지만 붙잡아 둘 수 있다.';
 function startDay(tutorial) {
+  if (tutorial !== true && holdOk() && !S.toolSeen.hold) {
+    S.toolSeen.hold = true; save();
+    return modal(`<h2>판정 보류</h2><div class="sub">${HOLD_INTRO}</div>`, [['낮을 시작한다', () => startDay(tutorial), true]]);
+  }
   const pool = SPECIMENS.slice();
   // 붉은 줄이 남은 표본을 먼저 다시 낸다(틀린 것을 배워 고치기)
-  const retry = pool.filter(s => S.red['sp_' + s.id]);
-  const rest = pool.filter(s => !S.red['sp_' + s.id]).sort(() => Math.random() - .5);
+  // 판정 보류로 남은 표본은 그보다도 먼저 넣는다(다시 보아야 보류가 이어진다)
+  const held = pool.filter(s => S.hold[s.id]);
+  const retry = pool.filter(s => !S.hold[s.id] && S.red['sp_' + s.id]);
+  const rest = pool.filter(s => !S.hold[s.id] && !S.red['sp_' + s.id]).sort(() => Math.random() - .5);
   let deck = tutorial === true
     ? Object.keys(TUTORIAL).map(id => pool.find(s => s.id === id))
-    : retry.concat(rest).slice(0, DAY_CARDS).sort(() => Math.random() - .5);
+    : held.concat(retry, rest).slice(0, DAY_CARDS).sort(() => Math.random() - .5);
   // 고정된 볕마을은 같은 하루를 되풀이한다: 붙잡은 첫날의 표본이 같은 순서로 다시 나온다
   if (tutorial !== true && fixedHere()) {
     const same = (S.sameDay || []).map(id => pool.find(s => s.id === id)).filter(Boolean);
     if (same.length === DAY_CARDS) deck = same; else { S.sameDay = deck.map(s => s.id); save(); }
   }
-  D = { deck, idx: 0, step: 0, earned: 0, red: 0, blur: 0, combo: 0, maxCombo: 0, observed: false, correct: 0, path: [],
+  D = { deck, idx: 0, step: 0, earned: 0, red: 0, blur: 0, held: 0, reobs: 0, combo: 0, maxCombo: 0, observed: false, correct: 0, path: [],
     tutorial: tutorial === true, waiting: false };
   $('cCoach').classList.toggle('on', D.tutorial);
   $('lockBtn').style.display = D.tutorial ? 'none' : '';
@@ -1748,7 +1761,8 @@ function cardTime(sp) { return sp.deep ? 2.0 : 4.0; }  // 깊은 표본은 튜�
 function nextCard() {
   if (D.idx >= D.deck.length) return endDay();
   const sp = D.deck[D.idx]; D.step = 0; D.observed = false; D.path = [];
-  $('cTag').textContent = '표본 ' + String(D.idx + 1).padStart(2, '0');
+  const h = S.hold[sp.id];
+  $('cTag').textContent = '표본 ' + String(D.idx + 1).padStart(2, '0') + (h ? ' · 판정 보류 · 재관찰 ' + h.re : '');
   $('cName').textContent = sp.name;
   $('cGlyph').className = 'glyph'; $('cGlyph').innerHTML = artOf(sp);
   $('cClue').textContent = ''; $('cPath').textContent = '';
@@ -1828,11 +1842,31 @@ function timeout() {
   // 시간이 다 되면 정답도 오답도 아닌 시간 초과로 남는다
   timerId = null; D.combo = 0; D.blur++;
   $('cGlyph').classList.add('smudge');  // 스크린은 번진 채 대상 위에 남는다
-  flash('flash-blur'); SFX.blur(); pop('시간 초과', 'var(--dim)', innerWidth / 2, innerHeight / 2);
-  finishCard(false);
-}
-function finishCard(ok) {
+  flash('flash-blur');
   const sp = D.deck[D.idx];
+  if (!holdOk()) { SFX.blur(); pop('시간 초과', 'var(--dim)', innerWidth / 2, innerHeight / 2); }
+  else if (S.hold[sp.id]) {  // 보류 중인 표본을 또 고르지 않고 보냈다: 재관찰
+    S.hold[sp.id].re++; D.reobs++; SFX.reobs();
+    pop('재관찰 ' + S.hold[sp.id].re, 'var(--text)', innerWidth / 2, innerHeight / 2);
+  } else {  // 조이지 않은 고리: 판정 보류
+    S.hold[sp.id] = { re: 0, at: S.day * 100 + D.idx }; D.held++; SFX.blur();
+    pop('판정 보류', 'var(--dim)', innerWidth / 2, innerHeight / 2);
+    const ids = Object.keys(S.hold);
+    if (ids.length > BAL.holdMax) {  // 너무 많으면 가장 오래된 보류부터 관찰이 끊긴다
+      const old = ids.filter(id => id !== sp.id).sort((a, b) => S.hold[a].at - S.hold[b].at)[0];
+      delete S.hold[old];
+      setTimeout(() => pop('보류 하나가 풀렸다 — 관찰 중단', 'var(--dim)', innerWidth / 2, innerHeight / 2 + 36), 250);
+    }
+  }
+  save();
+  finishCard(false, true);
+}
+function finishCard(ok, timedOut) {
+  const sp = D.deck[D.idx];
+  if (!timedOut && S.hold[sp.id]) {  // 답을 고르면 보류는 끝난다
+    delete S.hold[sp.id];
+    if (ok) setTimeout(() => pop('보류가 끝났다 — 답을 골랐다', 'var(--dim)', innerWidth / 2, innerHeight / 3 + 36), 200);
+  }
   if (ok) {
     D.correct++; $('cGlyph').classList.add('traced');  // 맞히면 하늘색 선이 대상을 따라 뻗는다
     if (S.red['sp_' + sp.id]) { delete S.red['sp_' + sp.id]; pop('붉은 줄이 풀렸다', 'var(--gold)', innerWidth / 2, innerHeight / 3); }
@@ -1886,6 +1920,10 @@ function endDay() {
     S.streak = S.lastDay === y ? S.streak + 1 : 1; S.lastDay = today;
   }
   S.hand = Math.max(0, S.hand - D.correct * 2);  // 낮에 번 여유가 서린의 손을 푼다
+  // 오늘 다시 보지 않은 보류는 풀린다(고정된 볕마을의 같은 하루에 들지 않은 표본 등)
+  let unseen = 0;
+  Object.keys(S.hold).forEach(id => { if (!D.deck.some(s => s.id === id)) { delete S.hold[id]; unseen++; } });
+  const loops = Object.values(S.hold).filter(h => h.re > 0).length;
   S.day++; save();
   modal(`<h2>해가 진다</h2>
     <div class="stat"><span>맞힌 표본</span><b>${D.correct}/${D.deck.length}</b></div>
@@ -1893,6 +1931,9 @@ function endDay() {
     <div class="stat"><span>최고 연속</span><b>${D.maxCombo}</b></div>
     <div class="stat"><span>붉은 줄</span><b style="color:var(--red)">${D.red}</b></div>
     <div class="stat"><span>시간 초과</span><b style="color:var(--dim)">${D.blur}</b></div>
+    ${holdOk() && !D.tutorial ? `<div class="stat"><span>판정 보류</span><b>${Object.keys(S.hold).length}개 · 오늘 재관찰 ${D.reobs}</b></div>` : ''}
+    ${unseen ? `<div class="sub">오늘 다시 보지 않은 보류 ${unseen}개가 풀렸다.</div>` : ''}
+    ${loops && !fixedHere() ? `<div class="sub">재관찰한 보류 고리 ${loops}개가 오늘 밤 줄을 붙잡는다.</div>` : ''}
     <div class="sub" style="margin-top:10px">${D.tutorial
       ? '밤에는 해체자가 기록 천으로 이어진 줄을 끊으러 온다. 사각거리는 해체자를 눌러 쫓아내라.'
       : fixedHere() ? '볕마을은 고정돼 있다. 바깥이 어두워져도 안에는 밤이 오지 않는다. 내일 낮에도 오늘과 같은 표본이 같은 순서로 나온다.'
@@ -1941,11 +1982,14 @@ function beginNight() {
   const spokes = NODES.map((n, i) => {
     const ang = -Math.PI / 2 + i * Math.PI * 2 / NODES.length;
     return { n, ang, x: cx + Math.cos(ang) * R, y: cy + Math.sin(ang) * R, ox: cx + Math.cos(ang) * OUT, oy: cy + Math.sin(ang) * OUT,
-      cut: false, red: S.red[n.id], yarn: false, flash: 0 };
+      cut: false, red: S.red[n.id], yarn: false, flash: 0, hold: 0 };
   });
+  // 재관찰한 보류 고리는 붉은 줄이 걸린 줄부터 하나씩 붙는다. 끊기려는 순간 한 번 붙잡고 풀린다(게임 규칙)
+  const loops = Object.values(S.hold).filter(h => h.re > 0).length;
+  for (let k = 0; k < loops; k++) spokes[(S.day + k) % NODES.length].hold++;
   const hpMax = 3 + S.hpBonus;
   N = { ctx, W, H, cx, cy, spokes, foes: [], parts: [], t: 0, dur: 20, hp: hpMax, hpMax, kills: 0, cuts: 0, spawnAcc: 0, last: performance.now(), weights, over: false,
-    armed: null, bait: null, freeze: 0, cutUsed: false, fixUsed: false, yarns: 0, stiff: S.stiff > 0 };
+    armed: null, bait: null, freeze: 0, cutUsed: false, fixUsed: false, yarns: 0, stiff: S.stiff > 0, holdStops: 0 };
   if (N.stiff) { S.stiff--; if (!S.stiff) S.hand = 40; }  // 쉬고 나면 손이 조금 풀린 채로 돌아온다
   save();
   // 밤은 날마다 조금씩 세지다가 상한에서 멈춘다. 고정을 푼 볕마을은 조금 더 세다
@@ -2058,6 +2102,9 @@ function nightLoop(now) {
     if (baiting && f.s === N.bait.s && f.p > L1) f.p = L1;  // 끊긴 끝에 모여 갉는다
     if (f.p < L1) { const k = f.p / L1; f.x = s.ox + (s.x - s.ox) * k; f.y = s.oy + (s.y - s.oy) * k; }
     else {
+      if (!s.cut && s.hold > 0) {  // 보류 고리가 붙잡는다: 줄은 남고 그 해체자는 흩어진다
+        s.hold--; N.holdStops++; f.dead = true; burst(s.x, s.y, '#c9c3b6'); buzz(15); SFX.holdStop(); return;
+      }
       if (!s.cut) { s.cut = true; N.cuts++; burst(s.x, s.y, '#e0524f'); buzz(25); SFX.cut(); }
       const k = Math.min(1, (f.p - L1) / L2); f.x = s.x + (N.cx - s.x) * k; f.y = s.y + (N.cy - s.y) * k;
       if (k >= 1) { f.dead = true; N.hp--; burst(N.cx, N.cy, '#e3c46b'); buzz([40, 30, 40]); SFX.hurt(); }
@@ -2106,6 +2153,11 @@ function drawNight(frozen, baiting) {
       const mx = s.x + (s.ox - s.x) * .45, my = s.y + (s.oy - s.y) * .45, px = -Math.sin(s.ang) * 13, py = Math.cos(s.ang) * 13;
       ctx.strokeStyle = '#f2d64b'; ctx.lineWidth = 2.5 + s.flash * 8;
       ctx.beginPath(); ctx.moveTo(mx - px, my - py); ctx.lineTo(mx + px, my + py); ctx.stroke();
+    }
+    for (let k = 0; k < s.hold; k++) {  // 조이지 않은 고리: 두 끝이 나란히 늘어진 흐린 고리
+      const d = 28 + k * 14, mx = s.x + Math.cos(s.ang) * d, my = s.y + Math.sin(s.ang) * d;
+      ctx.strokeStyle = 'rgba(214,210,200,.7)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(mx, my, 6, s.ang + .6, s.ang + Math.PI * 2 - .6); ctx.stroke();
     }
     if (baiting && i === N.bait.s) {  // 해체자가 몰리는 끊긴 끝
       ctx.strokeStyle = 'rgba(201,195,182,.6)'; ctx.lineWidth = 2;
@@ -2161,6 +2213,7 @@ function endNight() {
   modal(`<h2>새벽</h2><div class="sub">${result}${N.fixUsed && kept ? '<br>붙잡은 밤이었다. 안정화율은 오르지 않았다.' : ''}</div>
     <div class="stat"><span>쫓아낸 해체자</span><b>${N.kills}</b></div>
     <div class="stat"><span>끊긴 줄</span><b style="color:var(--red)">${lostNames}</b></div>
+    ${N.holdStops ? `<div class="stat"><span>보류 고리가 붙잡은 줄</span><b>${N.holdStops}</b></div>` : ''}
     <div class="stat"><span>마루의 매듭 보너스</span><b>실타래 +${morning}</b></div>
     ${gift ? `<div class="stat"><span>나무 수확</span><b>+${gift}</b></div>` : ''}
     ${handStat()}
