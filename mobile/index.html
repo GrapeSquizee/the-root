@@ -1094,6 +1094,9 @@ const BAL = {
   yarnRedSlow: .7,   // 붉은 줄이 걸린 줄에서는 노란 실이 덜 듣는다(붉은 줄이 당긴다)
   redBait: 3,        // 붉은 줄이 걸린 줄을 끊으면 해체자가 그만큼 더 오래 몰린다
   holdMax: 3,        // 한 번에 붙잡아 둘 수 있는 판정 보류(넘으면 가장 오래된 것이 풀린다. 58화 TOO MANY)
+  dayLine: .002,     // 4장: 지킨 밤에 끊기지 않은 줄 하나마다 밤새 오르는 안정화율(해가 뜨면 풀린다. 49~50화)
+  doorKeep: .002,    // 4장: 그날 기록 천에서 고른 답 하나마다 해가 뜬 뒤에도 남는 안정화율
+  doorMax: 3,        // 4장: 남는 몫을 세는 답의 상한
   sfxMaster: .9,     // 효과음 전체 음량(압축기 앞)
   ambWind: .016,     // 정착지 바람
   ambBreeze: .008,   // 고정을 푼 볕마을의 아주 약한 바람
@@ -1113,7 +1116,7 @@ const BAL = {
 const SAVE_KEY = 'theroot_mobile_v1';
 const fresh = () => ({ ieum: 0, stab: 0.003, day: 0, nodes: {}, lore: {}, red: {}, idle: 1, slow: 0, hpBonus: 0,
   lastCollect: Date.now(), streak: 0, lastDay: '', best: 0, ch: 0, unlocked: 0, done: {}, fixed: false, fixedAt: 0,
-  hand: 0, stiff: 0, toolSeen: {}, loop: 1, ended: false, hold: {} });  // hand: 서린의 손 굳기(0~100), stiff: 손이 굳어 쉬는 남은 밤
+  hand: 0, stiff: 0, toolSeen: {}, loop: 1, ended: false, hold: {}, doors: 0, dayLineSeen: false });  // doors: 4장에서 직전 새벽 뒤에 고른 답  // hand: 서린의 손 굳기(0~100), stiff: 손이 굳어 쉬는 남은 밤
 let S = fresh();
 function load() { try { const raw = localStorage.getItem(SAVE_KEY); if (raw) S = Object.assign(fresh(), JSON.parse(raw)); } catch (e) {} }
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
@@ -1638,7 +1641,9 @@ function chooseStory(n, k) {
   if (r.idle) { S.idle += r.idle; gain = `나무가 모으는 실타래 +${r.idle * BAL.idlePerHour}/시간`; }
   if (r.slow) { S.slow += r.slow; gain = '밤에 해체자가 느려진다'; }
   if (r.hp) { S.hpBonus += r.hp; gain = '기록 천 +1'; }
-  S.stab += 0.004; save();
+  S.stab += 0.004;
+  if (chOf(n) === 'west') S.doors++;  // 4장: 해가 뜬 뒤에도 남는 몫(하루짜리 줄)
+  save();
   $('sOpts').innerHTML = '';
   const div = document.createElement('div'); div.className = 'lore';
   div.innerHTML = `<b>${had ? '다시 이은 기록' : '새 기록'}</b><br>${o.lore}<div class="sub" style="margin-top:6px">${gain}</div>`;
@@ -1648,6 +1653,9 @@ function chooseStory(n, k) {
   $('sOpts').appendChild(b);
   buzz([10, 40, 10]);
 }
+function chOf(n) { const c = CHAPTERS.find(c => c.nodes.includes(n)); return c && c.id; }
+// 4장의 하루짜리 줄(49~50화): 밤새 이은 줄은 해가 뜨면 풀리고, 그날 기록 천에서 고른 답만큼만 남는다(게임 규칙)
+const dayLineHere = () => curCh().id === 'west';
 function checkChapter() {
   const ch = curCh();
   if (S.done[ch.id] || !ch.nodes.every(n => S.nodes[n.id] != null)) return;
@@ -1937,7 +1945,8 @@ function endDay() {
     <div class="sub" style="margin-top:10px">${D.tutorial
       ? '밤에는 해체자가 기록 천으로 이어진 줄을 끊으러 온다. 사각거리는 해체자를 눌러 쫓아내라.'
       : fixedHere() ? '볕마을은 고정돼 있다. 바깥이 어두워져도 안에는 밤이 오지 않는다. 내일 낮에도 오늘과 같은 표본이 같은 순서로 나온다.'
-      : '붉은 줄이 남은 곳으로 해체자가 먼저 온다.'}</div>`,
+      : '붉은 줄이 남은 곳으로 해체자가 먼저 온다.'}</div>
+    ${!D.tutorial && dayLineHere() ? `<div class="sub">오늘 밤 이을 줄은 해가 뜨면 풀린다. ${S.doors ? `오늘 기록 천에서 고른 답 ${Math.min(S.doors, BAL.doorMax)}개만큼은 남는다.` : '기록 천에서 답을 고른 날에는 그만큼 남는다.'}</div>` : ''}`,
     [[fixedHere() ? '저녁을 맞는다' : '밤을 맞는다', startNight, true]]);
 }
 
@@ -2200,6 +2209,15 @@ function endNight() {
   S.ieum += gift;
   // 고정한 밤에는 지켜도 안정화율이 오르지 않는다(자라나는 것이 멈춘다)
   const keptGain = kept ? (N.fixUsed ? 0 : 0.002) : -0.002;
+  // 4장: 지킨 밤에는 끊기지 않은 줄만큼 밤새 올랐다가, 해가 뜨면 그날 고른 답만큼만 남는다
+  let line = null;
+  const intact = N.spokes.filter(s => !s.cut).length;
+  if (dayLineHere() && kept && !N.fixUsed && intact) {
+    const doors = Math.min(S.doors, BAL.doorMax), keep = doors * BAL.doorKeep;
+    line = { doors, peak: S.stab + keptGain + Math.max(intact * BAL.dayLine, keep), first: !S.dayLineSeen };
+    S.stab += keep; S.dayLineSeen = true;
+  }
+  S.doors = 0;
   S.stab = Math.max(0, S.stab + keptGain - lostNames * 0.0005);
   curNodes().forEach(n => { S.red[n.id] = 0; });
   dawnHand();
@@ -2210,18 +2228,20 @@ function endNight() {
   const buttons = [['아침으로', goHome, true]];
   // 첫 5분에는 광고를 권하지 않는다
   if (S.onboarded) buttons.unshift(['광고 보고 아침 보상 두 배 (시험용: 바로 지급)', () => { S.ieum += morning; save(); goHome(); }]);
-  modal(`<h2>새벽</h2><div class="sub">${result}${N.fixUsed && kept ? '<br>붙잡은 밤이었다. 안정화율은 오르지 않았다.' : ''}</div>
+  const lineText = !line ? '' : `${line.first ? '<div class="screen-text" style="margin:10px 0">임시 관계의 유지 방법: 현재 권한 내 기록 없음.</div>' : '<br>'}해가 뜨자 밤새 이은 하늘색 선이 풀렸다. 숫자도 내려왔다. ${line.doors ? `그래도 어제 기록 천에서 고른 답 ${line.doors}개만큼은 남았다.` : '어제는 기록 천에서 고른 답이 없었다.'}`;
+  modal(`<h2>새벽</h2><div class="sub">${result}${N.fixUsed && kept ? '<br>붙잡은 밤이었다. 안정화율은 오르지 않았다.' : ''}${lineText}</div>
     <div class="stat"><span>쫓아낸 해체자</span><b>${N.kills}</b></div>
     <div class="stat"><span>끊긴 줄</span><b style="color:var(--red)">${lostNames}</b></div>
     ${N.holdStops ? `<div class="stat"><span>보류 고리가 붙잡은 횟수</span><b>${N.holdStops}</b></div>` : ''}
     <div class="stat"><span>마루의 매듭 보너스</span><b>실타래 +${morning}</b></div>
     ${gift ? `<div class="stat"><span>나무 수확</span><b>+${gift}</b></div>` : ''}
     ${handStat()}
-    <div class="stat"><span>영역 안정화율</span><b>${S.stab.toFixed(3)}%</b></div>`, buttons);
+    ${line ? `<div class="stat"><span>영역 안정화율 (해 뜨기 전)</span><b style="color:var(--sky)">${line.peak.toFixed(3)}%</b></div>` : ''}
+    <div class="stat"><span>영역 안정화율${line ? ' (해 뜬 뒤)' : ''}</span><b>${S.stab.toFixed(3)}%</b></div>`, buttons);
 }
 function fixedDawn() {  // 고정된 볕마을: 밤 없이 아침. 매듭 보너스는 받지만 안정화율은 그대로다
   const morning = 5 + Math.min(S.streak, 7) * 2;
-  S.ieum += morning; save();
+  S.ieum += morning; S.doors = 0; save();
   SFX.dawn(true);
   modal(`<h2>밤 없는 저녁</h2><div class="sub">바깥에는 밤이 왔다. 볕마을 안은 늦은 오후 그대로였다. 주민들은 저녁이라며 잠들었다.<br>기록 천은 한 올도 변하지 않았다.</div>
     <div class="stat"><span>마루의 매듭 보너스</span><b>실타래 +${morning}</b></div>
