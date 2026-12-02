@@ -1094,6 +1094,8 @@ const BAL = {
   yarnRedSlow: .7,   // 붉은 줄이 걸린 줄에서는 노란 실이 덜 듣는다(붉은 줄이 당긴다)
   redBait: 3,        // 붉은 줄이 걸린 줄을 끊으면 해체자가 그만큼 더 오래 몰린다
   holdMax: 3,        // 한 번에 붙잡아 둘 수 있는 판정 보류(넘으면 가장 오래된 것이 풀린다. 58화 TOO MANY)
+  bondAt: 5,         // 6장 ‘나무 아래’ 뒤: 재관찰이 이만큼 쌓이면 관계 성립(87화의 스물여섯을 게임 크기로 줄임)
+  bondYarn: 120,     // 관계 성립 하나에 받는 실타래
   dayLine: .002,     // 4장: 지킨 밤에 끊기지 않은 줄 하나마다 밤새 오르는 안정화율(해가 뜨면 풀린다. 49~50화)
   doorKeep: .002,    // 4장: 그날 기록 천에서 고른 답 하나마다 해가 뜬 뒤에도 남는 안정화율
   doorMax: 3,        // 4장: 남는 몫을 세는 답의 상한
@@ -1340,6 +1342,7 @@ const SFX = (() => {
     bad: () => { tone(240, .28, 'square', .16, 120); hiss(.18, 900, 1.2, .32); },
     blur: () => hiss(.4, 500, .6, .18),
     reobs: () => { hiss(.3, 500, .6, .12); tone(392, .3, 'sine', .07, null, .1); },  // 재관찰: 번진 소리 뒤에 낮은 음 하나
+    bond: () => { tone(392, .5, 'sine', .12); tone(523, .7, 'sine', .1, 0, .18); },  // 관계 성립: 고리가 저절로 닫힐 때
     holdStop: () => { tone(294, .3, 'sine', .14); hiss(.15, 1200, .8, .2); },  // 보류 고리가 줄을 붙잡을 때
     lock: () => { tone(523, .12, 'sine', .14); tone(784, .18, 'sine', .1, null, .07); },
     tick: () => tone(1200, .03, 'square', .07),
@@ -1738,11 +1741,22 @@ let D = null, timerId = null;
 // 판정 보류(58~59화): 5장 ‘같이 묻기’ 조각을 연 뒤부터 시간 초과한 표본은 보류 고리로 남는다.
 // 다음 낮의 표본에 먼저 들어가고, 또 고르지 않고 시간을 보내면 재관찰로 센다. 스크린에 셋째 칸은 띄우지 않는다(59화)
 const holdOk = () => S.nodes.ask != null || (S.lore.ask || []).length > 0;
+// 주민의 재관찰(67화, 87화): 6장 ‘나무 아래’ 조각을 연 뒤부터 보류 고리는 관찰자 말고 주민이 다시 본 것도 센다.
+// 해가 뜰 때마다 보류마다 재관찰(re)과 그중 주민 몫(nb)이 하나씩 늘고, 다시 보지 못한 날에도 풀리지 않는다. 재관찰이 BAL.bondAt에 이르면 관계 성립
+const residOk = () => holdOk() && (S.nodes.tree != null || (S.lore.tree || []).length > 0);
+const KO_NUM = ['영', '하나', '둘', '셋', '넷', '다섯', '여섯', '일곱', '여덟', '아홉', '열', '열하나', '열둘', '열셋', '열넷', '열다섯'];
+const koNum = (n) => KO_NUM[n] || String(n);
+const RESID_INTRO = () => `<b>주민의 재관찰</b> — 이제 보류 고리에는 관찰자 말고 주민이 다시 본 것도 함께 적힌다. 해가 뜰 때마다 주민이 보류마다 재관찰을 하나씩 더하고, 낮에 다시 보지 못한 보류도 주민이 보고 있어 풀리지 않는다. 재관찰이 ${koNum(BAL.bondAt)}에 이르면 아무도 고르지 않아도 관계 성립으로 끝나며, 그때 실타래를 받는다. 답을 고르면 전처럼 보류가 끝나고, 붙잡아 둘 수 있는 보류는 여전히 셋이다.`;
 const HOLD_INTRO = '<b>판정 보류</b> — 시간이 다 된 표본은 오답이 아니라 판정 보류의 고리로 남는다. 다음 낮에 그 표본이 다시 나오고, 이번에도 고르지 않고 시간을 보내면 재관찰로 센다. 재관찰한 보류 고리는 그날 밤 끊기려는 줄 하나를 한 번 붙잡는다. 답을 고르면 보류가 끝나고 다시 보지 않은 보류는 풀리며, 한 번에 셋까지만 붙잡아 둘 수 있다.';
 function startDay(tutorial) {
   if (tutorial !== true && holdOk() && !S.toolSeen.hold) {
     S.toolSeen.hold = true; save();
     return modal(`<h2>판정 보류</h2><div class="sub">${HOLD_INTRO}</div>`, [['낮을 시작한다', () => startDay(tutorial), true]]);
+  }
+  if (tutorial !== true && residOk() && !S.toolSeen.resid) {
+    S.toolSeen.resid = true; save();
+    return modal(`<h2>주민의 재관찰</h2><div class="sub">${RESID_INTRO()}</div>
+      <div class="screen-text" style="margin:10px 0">관찰: 관찰자 하나 / 당사자 / 이웃 둘.</div>`, [['낮을 시작한다', () => startDay(tutorial), true]]);
   }
   const pool = SPECIMENS.slice();
   // 붉은 줄이 남은 표본을 먼저 다시 낸다(틀린 것을 배워 고치기)
@@ -1770,7 +1784,7 @@ function nextCard() {
   if (D.idx >= D.deck.length) return endDay();
   const sp = D.deck[D.idx]; D.step = 0; D.observed = false; D.path = [];
   const h = S.hold[sp.id];
-  $('cTag').textContent = '표본 ' + String(D.idx + 1).padStart(2, '0') + (h ? ' · 판정 보류 · 재관찰 ' + h.re : '');
+  $('cTag').textContent = '표본 ' + String(D.idx + 1).padStart(2, '0') + (h ? ' · 판정 보류 · 재관찰 ' + h.re + (h.nb ? ' (주민 ' + h.nb + ')' : '') : '');
   $('cName').textContent = sp.name;
   $('cGlyph').className = 'glyph'; $('cGlyph').innerHTML = artOf(sp);
   $('cClue').textContent = ''; $('cPath').textContent = '';
@@ -1929,8 +1943,12 @@ function endDay() {
   }
   S.hand = Math.max(0, S.hand - D.correct * 2);  // 낮에 번 여유가 서린의 손을 푼다
   // 오늘 다시 보지 않은 보류는 풀린다(고정된 볕마을의 같은 하루에 들지 않은 표본 등)
-  let unseen = 0;
-  Object.keys(S.hold).forEach(id => { if (!D.deck.some(s => s.id === id)) { delete S.hold[id]; unseen++; } });
+  // 주민의 재관찰이 열린 뒤에는 주민이 대신 보므로 풀리지 않는다. 고정된 볕마을에서는 하루가 지나지 않아 주민도 보지 못한다
+  let unseen = 0, watched = 0;
+  Object.keys(S.hold).forEach(id => {
+    if (D.deck.some(s => s.id === id)) return;
+    if (residOk() && !fixedHere()) watched++; else { delete S.hold[id]; unseen++; }
+  });
   const loops = Object.values(S.hold).filter(h => h.re > 0).length;
   S.day++; save();
   modal(`<h2>해가 진다</h2>
@@ -1941,6 +1959,7 @@ function endDay() {
     <div class="stat"><span>시간 초과</span><b style="color:var(--dim)">${D.blur}</b></div>
     ${holdOk() && !D.tutorial ? `<div class="stat"><span>판정 보류</span><b>${Object.keys(S.hold).length}개 · 오늘 재관찰 ${D.reobs}</b></div>` : ''}
     ${unseen ? `<div class="sub">오늘 다시 보지 않은 보류 ${unseen}개가 풀렸다.</div>` : ''}
+    ${watched ? `<div class="sub">오늘 다시 보지 못한 보류 ${watched}개는 주민이 보고 있어 풀리지 않았다.</div>` : ''}
     ${loops && !fixedHere() ? `<div class="sub">재관찰한 보류 고리 ${loops}개가 오늘 밤 줄을 붙잡는다.</div>` : ''}
     <div class="sub" style="margin-top:10px">${D.tutorial
       ? '밤에는 해체자가 기록 천으로 이어진 줄을 끊으러 온다. 사각거리는 해체자를 눌러 쫓아내라.'
@@ -2221,6 +2240,7 @@ function endNight() {
   S.stab = Math.max(0, S.stab + keptGain - lostNames * 0.0005);
   curNodes().forEach(n => { S.red[n.id] = 0; });
   dawnHand();
+  const resid = residentDawn();
   save();
   SFX.amb(ambFor('home'));  // 새벽이 오면 밤의 울림이 걷힌다
   SFX.dawn(kept);
@@ -2233,11 +2253,32 @@ function endNight() {
     <div class="stat"><span>쫓아낸 해체자</span><b>${N.kills}</b></div>
     <div class="stat"><span>끊긴 줄</span><b style="color:var(--red)">${lostNames}</b></div>
     ${N.holdStops ? `<div class="stat"><span>보류 고리가 붙잡은 횟수</span><b>${N.holdStops}</b></div>` : ''}
+    ${resid.html}
     <div class="stat"><span>마루의 매듭 보너스</span><b>실타래 +${morning}</b></div>
     ${gift ? `<div class="stat"><span>나무 수확</span><b>+${gift}</b></div>` : ''}
     ${handStat()}
     ${line ? `<div class="stat"><span>영역 안정화율 (해 뜨기 전)</span><b style="color:var(--sky)">${line.peak.toFixed(3)}%</b></div>` : ''}
     <div class="stat"><span>영역 안정화율${line ? ' (해 뜬 뒤)' : ''}</span><b>${S.stab.toFixed(3)}%</b></div>`, buttons);
+}
+// 해가 뜨면 주민이 보류마다 재관찰을 하나씩 더하고, BAL.bondAt에 이른 보류는 관계 성립으로 끝난다(87화).
+// 고정된 볕마을의 밤 없는 저녁(fixedDawn)에는 하루가 지나지 않으므로 부르지 않는다
+function residentDawn() {
+  const ids = Object.keys(S.hold);
+  if (!residOk() || !ids.length) return { added: 0, bonds: [], html: '' };
+  const bonds = [];
+  ids.forEach(id => {
+    const h = S.hold[id];
+    h.re++; h.nb = (h.nb || 0) + 1;
+    if (h.re >= BAL.bondAt) { bonds.push({ id, re: h.re }); delete S.hold[id]; }
+  });
+  const yarn = bonds.length * BAL.bondYarn;
+  S.ieum += yarn; S.bonds = (S.bonds || 0) + bonds.length;
+  if (bonds.length) SFX.bond();
+  const nameOf = (id) => (SPECIMENS.find(s => s.id === id) || { name: id }).name;
+  const html = `<div class="stat"><span>주민의 재관찰</span><b>+${ids.length}</b></div>`
+    + bonds.map(b => `<div class="screen-text" style="margin:10px 0">표본 — ${nameOf(b.id)}.<br>재관찰: ${koNum(b.re)}.<br>관계 성립.</div>`).join('')
+    + (bonds.length ? `<div class="stat"><span>관계 성립</span><b style="color:var(--sky)">${bonds.length} · 실타래 +${yarn}</b></div>` : '');
+  return { added: ids.length, bonds, html };
 }
 function fixedDawn() {  // 고정된 볕마을: 밤 없이 아침. 매듭 보너스는 받지만 안정화율은 그대로다
   const morning = 5 + Math.min(S.streak, 7) * 2;
